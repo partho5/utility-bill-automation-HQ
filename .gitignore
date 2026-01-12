@@ -1,0 +1,9 @@
+node_modules/
+.env
+.DS_Store
+
+*.log
+logs/
+.idea/
+# Ignore Google Cloud keys
+custom-search-1731290468460-07b857abd390.json
