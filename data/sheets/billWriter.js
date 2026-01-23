@@ -6,35 +6,37 @@ const logger = require('../../utils/logger');
  */
 async function updateBillData(sheetRowId, billData) {
   try {
+    console.log('\nupdateBillData() ', JSON.stringify(billData));
     const { balance, dueDate, paymentStatus, lastUpdated } = billData;
 
-    // Columns: G=balance, H=dueDate, I=paymentStatus, J=lastUpdated
+    // Columns: H=balance, I=dueDate, J=paymentStatus, K=lastUpdated
     const updates = [];
 
     if (balance !== undefined) {
       updates.push({
-        range: `Sheet1!G${sheetRowId}`,
+        range: `Sheet1!H${sheetRowId}`,
         values: [[balance]]
       });
     }
 
     if (dueDate) {
+      console.log('if dueDate', dueDate)
       updates.push({
-        range: `Sheet1!H${sheetRowId}`,
+        range: `Sheet1!I${sheetRowId}`,
         values: [[dueDate]]
       });
     }
 
     if (paymentStatus !== undefined) {
       updates.push({
-        range: `Sheet1!I${sheetRowId}`,
+        range: `Sheet1!J${sheetRowId}`,
         values: [[paymentStatus]]
       });
     }
 
     if (lastUpdated) {
       updates.push({
-        range: `Sheet1!J${sheetRowId}`,
+        range: `Sheet1!K${sheetRowId}`,
         values: [[lastUpdated]]
       });
     }

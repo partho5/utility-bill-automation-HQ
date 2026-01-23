@@ -10,17 +10,32 @@ function daysBetween(date1, date2) {
  * Check if action is needed based on days before due date
  */
 function shouldCheckBill(dueDate, lastCheckedAt, daysBeforeDue) {
+  // If no due date, we should check the bill
+  if (!dueDate) return true;
+
   const now = new Date();
   const due = new Date(dueDate);
   const daysUntilDue = daysBetween(now, due);
 
-  if (daysUntilDue > daysBeforeDue) return false;
+  // If due date is too far in the future, no need to check
+  if (daysUntilDue > daysBeforeDue) {
+    console.log(`Return false: Due date (${daysUntilDue} days away) is further than the threshold (${daysBeforeDue} days).`);
+    return false;
+  }
+
+  // If never checked before, should check now
   if (!lastCheckedAt) return true;
 
+  // Check if 24 hours have passed since last check
   const lastChecked = new Date(lastCheckedAt);
   const hoursSinceCheck = (now - lastChecked) / (1000 * 60 * 60);
 
-  return hoursSinceCheck >= 24;
+  const isExpired = hoursSinceCheck >= 24;
+  if (!isExpired) {
+    console.log(`Return false: Only ${hoursSinceCheck.toFixed(2)} hours passed since last check (24h required).`);
+  }
+
+  return isExpired;
 }
 
 /**

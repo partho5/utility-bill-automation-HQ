@@ -5,8 +5,9 @@ const healthRoutes = require('./routes/health');
 const manualTriggerRoutes = require('./routes/manualTrigger');
 const webhookRoutes = require('./routes/webhooks');
 const scheduler = require('./scheduler');
-
+const runPlaywright = require("./scheduler");
 const app = express();
+const { runMigrations } = require('./data/database/migrations/migrate');
 
 // Middleware
 app.use(express.json());
@@ -33,9 +34,12 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
-app.listen(config.port, () => {
+app.listen(config.port, async () => {
   logger.info(`Server started on port ${config.port}`);
   logger.info(`Environment: ${config.nodeEnv}`);
+
+  // Run DB migrations before starting services
+  await runMigrations();
 
   // Start scheduler
   scheduler.startScheduler();
@@ -51,5 +55,6 @@ process.on('SIGINT', () => {
   logger.info('SIGINT received, shutting down gracefully');
   process.exit(0);
 });
+
 
 module.exports = app;

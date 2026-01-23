@@ -6,23 +6,18 @@ const dateHelper = require('./utils/dateHelper');
 const config = require('./config/env');
 const { actionTypes } = require('./config/constants');
 
+
+
 /**
  * Main scheduler - runs every hour to evaluate all properties
  */
 function startScheduler() {
-  // Run every hour
-  cron.schedule('*/2 * * * *', async () => {
+  const task = async () => {
     logger.info('Scheduler triggered - evaluating properties');
 
     try {
       const properties = await propertyReader.getAllProperties();
-
       for (const property of properties) {
-        if (!property.dueDate) {
-          logger.warn('Property missing due date', { propertyName: property.propertyName });
-          continue;
-        }
-
         await evaluatePropertyActions(property);
       }
 
@@ -30,9 +25,21 @@ function startScheduler() {
     } catch (error) {
       logger.error('Scheduler error', { error: error.message });
     }
-  });
+  };
 
-  logger.info('Scheduler started - running every hour');
+  // DEBUG: run once immediately
+  const debug = true;
+  if (debug) {
+    task().catch();
+  }
+
+  // every 2 minutes
+  //cron.schedule('*/2 * * * *', task);
+
+  // every hour
+  cron.schedule('0 * * * *', task);
+
+  logger.info('Scheduler started');
 }
 
 /**
@@ -40,36 +47,58 @@ function startScheduler() {
  */
 async function evaluatePropertyActions(property) {
   const now = new Date();
-  const dueDate = new Date(property.dueDate);
-  const daysUntilDue = dateHelper.daysBetween(now, dueDate);
+  const { billCheckDaysBefore, tenantAlertDaysBefore, managerAlertDaysBefore } = config.alerts;
 
-  // Bill check (3 days before)
-  if (daysUntilDue <= config.alerts.billCheckDaysBefore && daysUntilDue >= 0) {
-    const shouldCheck = dateHelper.shouldCheckBill(
-      dueDate,
-      property.lastUpdated,
-      config.alerts.billCheckDaysBefore
-    );
+  const hasDueDate = property.dueDate && property.dueDate.trim() !== '';
+
+  if (hasDueDate) {
+    const dueDate = new Date(property.dueDate);
+    const daysUntilDue = dateHelper.daysBetween(now, dueDate);
+
+    if (daysUntilDue <= billCheckDaysBefore && daysUntilDue >= 0) {
+      const shouldCheck = dateHelper.shouldCheckBill(
+          dueDate,
+          property.lastUpdated,
+          billCheckDaysBefore
+      );
+
+      if (shouldCheck) {
+        logger.info('Triggering bill check', { propertyName: property.propertyName });
+        await orchestrator.processProperty(property.sheetRowId, actionTypes.CHECK_BILL);
+      } else {
+        logger.info('Skipping bill check: checked recently', {
+          propertyName: property.propertyName,
+          lastUpdated: property.lastUpdated
+        });
+      }
+    }
+
+    if (daysUntilDue === tenantAlertDaysBefore) {
+      logger.info('Triggering tenant alert', { propertyName: property.propertyName, sheetRowId: property.sheetRowId });
+      await orchestrator.processProperty(property.sheetRowId, actionTypes.TENANT_ALERT);
+    }
+
+    if (daysUntilDue === managerAlertDaysBefore) {
+      logger.info('Triggering manager alert', { propertyName: property.propertyName });
+      await orchestrator.processProperty(property.sheetRowId, actionTypes.MANAGER_ALERT);
+    }
+  } else {
+    // No due date means bill data hasn't been collected yet; check based on lastUpdated timestamp only
+    const shouldCheck = !property.lastUpdated ||
+        (now - new Date(property.lastUpdated)) / (1000 * 60 * 60) >= 24;
 
     if (shouldCheck) {
-      logger.info('Triggering bill check', { propertyName: property.propertyName });
+      logger.info('Triggering initial bill check', { propertyName: property.propertyName });
       await orchestrator.processProperty(property.sheetRowId, actionTypes.CHECK_BILL);
+    } else {
+      logger.info('Skipping bill check: checked within 24hrs', {
+        propertyName: property.propertyName,
+        lastUpdated: property.lastUpdated
+      });
     }
-  }
-
-  // Tenant alert (2 days before)
-  if (daysUntilDue === config.alerts.tenantAlertDaysBefore) {
-    logger.info('Triggering tenant alert', { propertyName: property.propertyName });
-    await orchestrator.processProperty(property.sheetRowId, actionTypes.TENANT_ALERT);
-  }
-
-  // Manager alert (1 day before)
-  if (daysUntilDue === config.alerts.managerAlertDaysBefore) {
-    logger.info('Triggering manager alert', { propertyName: property.propertyName });
-    await orchestrator.processProperty(property.sheetRowId, actionTypes.MANAGER_ALERT);
   }
 }
 
 module.exports = {
-  startScheduler
+  startScheduler,
 };

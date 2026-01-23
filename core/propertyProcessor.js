@@ -1,15 +1,16 @@
 const logger = require('../utils/logger');
 const { serviceTypes } = require('../config/constants');
 const gasCaller = require('../modules/gas/ivrCaller');
-const cfeScraper = require('../modules/electricity/cfeScraper');
+const telegramClient = require('../modules/electricity/cfeTelegramClient');
 const waterScraper = require('../modules/water/waterScraper');
 const phoneScraper = require('../modules/phone/phoneScraper');
+const {initiateGasBillInquiry} = require("../modules/gas/ivrCaller");
 
 /**
- * Update bill data for a property based on service type
+ * check bill data for a property based on service type
  */
-async function updateBill(property) {
-  const { serviceType, serviceNumber, portalLoginId, portalPassword } = property;
+async function checkBill(property) {
+  const { serviceType, serviceNumber, meterNumber, portalLoginId, portalPassword } = property;
 
   logger.info('Processing bill update', {
     propertyName: property.propertyName,
@@ -18,13 +19,12 @@ async function updateBill(property) {
 
   switch (serviceType.toLowerCase()) {
     case serviceTypes.GAS:
-      return await gasCaller.initiateCall(serviceNumber);
+      console.log(`GAS bull check for >> Service number: ${serviceNumber}`);
+      return await gasCaller.NaturgyIVRCaller(serviceNumber);
 
     case serviceTypes.ELECTRICITY:
-      return await cfeScraper.scrapeBill(
-        { username: portalLoginId, password: portalPassword },
-        serviceNumber
-      );
+      console.log(`ELECTRICITY bill check for >> Service number: ${serviceNumber} | Meter Number: ${meterNumber}`);
+      return await telegramClient.extractBill(serviceNumber, meterNumber);
 
     case serviceTypes.WATER:
       return await waterScraper.scrapeBill(
@@ -44,5 +44,5 @@ async function updateBill(property) {
 }
 
 module.exports = {
-  updateBill
+  checkBill
 };

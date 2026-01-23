@@ -14,6 +14,53 @@ const WORKER_ID = `worker-${process.pid}`;
  * Process a single property action with lock mechanism
  */
 async function processProperty(sheetRowId, actionType) {
+  try {
+    const property = await propertyReader.getPropertyByRowId(sheetRowId);
+
+    if (!property) {
+      throw new Error(`Property not found for row ${sheetRowId}`);
+    }
+
+    logger.info('Processing property', {
+      propertyName: property.propertyName,
+      actionType
+    });
+
+    switch (actionType) {
+      case actionTypes.CHECK_BILL:
+        await handleBillCheck(property);
+        break;
+
+      case actionTypes.TENANT_ALERT:
+        await handleTenantAlert(property);
+        break;
+
+      case actionTypes.MANAGER_ALERT:
+        await handleManagerAlert(property);
+        break;
+
+      default:
+        throw new Error(`Unknown action type: ${actionType}`);
+    }
+
+  } catch (error) {
+    logger.error('Failed to process property', {
+      sheetRowId,
+      error: error.message,
+      stack: error.stack
+    });
+
+    await errorNotifier.alertManager({
+      propertyName: property?.propertyName || `Row ${sheetRowId}`,
+      serviceType: property?.serviceType || 'Unknown',
+      errorMessage: error.message
+    });
+
+    throw error;
+  }
+}
+
+async function processProperty2(sheetRowId, actionType) {
   let propertyId = null;
 
   try {
@@ -24,6 +71,7 @@ async function processProperty(sheetRowId, actionType) {
       throw new Error(`Property not found for row ${sheetRowId}`);
     }
 
+    /**
     // Sync to database and get/create property ID
     propertyId = await propertyRepo.upsertProperty({
       sheetRowId: property.sheetRowId,
@@ -45,6 +93,8 @@ async function processProperty(sheetRowId, actionType) {
       propertyName: property.propertyName,
       actionType
     });
+
+    */
 
     // Execute action
     switch (actionType) {
@@ -94,20 +144,53 @@ async function processProperty(sheetRowId, actionType) {
 /**
  * Handle bill check action
  */
-async function handleBillCheck(property, propertyId) {
+async function handleBillCheck(property) {
   try {
-    const billData = await propertyProcessor.updateBill(property);
+    const billData = await propertyProcessor.checkBill(property);
+
+    await billWriter.updateBillData(property.sheetRowId, {
+      balance: billData.data.balanceOwed,
+      dueDate: billData.data.dueDate,
+      paymentStatus: billData.data.isPaid ? 'Paid' : 'Unpaid',
+      lastUpdated: new Date().toISOString()
+    });
+
+    logger.info('Bill check completed', {
+      propertyName: property.propertyName,
+      balance: billData.data.balanceOwed
+    });
+  } catch (error) {
+    // Update lastUpdated even on failure to prevent retry spam; mark as Failed so manager can intervene
+    await billWriter.updateBillData(property.sheetRowId, {
+      paymentStatus: 'Failed',
+      lastUpdated: new Date().toISOString()
+    });
+
+    await errorNotifier.alertManager({
+      propertyName: property.propertyName,
+      serviceType: property.serviceType,
+      errorMessage: `Bill check failed: ${error.message}`
+    });
+
+    throw error;
+  }
+}
+
+async function handleBillCheck2(property, propertyId) {
+  try {
+    const billData = await propertyProcessor.checkBill(property);
+    //console.log('handleBillCheck() billData', JSON.stringify(billData));
 
     // Write to Google Sheets
     await billWriter.updateBillData(property.sheetRowId, {
-      balance: billData.balance,
-      dueDate: billData.dueDate,
-      paymentStatus: billData.isPaid ? 'Paid' : 'Unpaid',
+      balance: billData.data.balanceOwed,
+      dueDate: billData.data.dueDate,
+      paymentStatus: billData.data.isPaid ? 'Paid' : 'Unpaid',
       lastUpdated: new Date().toISOString()
     });
 
     // Update database timestamp
-    await propertyRepo.updateBillCheckedAt(propertyId);
+    //await propertyRepo.updateBillCheckedAt(propertyId);
 
     logger.info('Bill check completed', {
       propertyName: property.propertyName,
