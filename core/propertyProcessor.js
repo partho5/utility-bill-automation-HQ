@@ -19,7 +19,12 @@ async function checkBill(property) {
 
   switch (serviceType.toLowerCase()) {
     case serviceTypes.GAS:
-      console.log(`GAS bull check for >> Service number: ${serviceNumber}`);
+      console.log(`GAS bill check for >> Service number: ${serviceNumber}`);
+
+      // const client = require('twilio')(process.env.ACCOUNT_SID, process.env.AUTH_TOKEN);
+      // client.balance.fetch().then((data) => {
+      //   console.log(`Balance: ${data.balance} ${data.currency}`);
+      // });
       return await gasCaller.NaturgyIVRCaller(serviceNumber);
 
     case serviceTypes.ELECTRICITY:

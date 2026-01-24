@@ -4,6 +4,7 @@ const logger = require('./utils/logger');
 const healthRoutes = require('./routes/health');
 const manualTriggerRoutes = require('./routes/manualTrigger');
 const webhookRoutes = require('./routes/webhooks');
+const ivrWebhooks = require('./routes/ivrWebhooks');
 const scheduler = require('./scheduler');
 const runPlaywright = require("./scheduler");
 const app = express();
@@ -17,6 +18,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use('/', healthRoutes);
 app.use('/api', manualTriggerRoutes);
 app.use('/webhooks', webhookRoutes);
+app.use('/api/ivr', ivrWebhooks);
 
 // Root endpoint
 app.get('/', (req, res) => {

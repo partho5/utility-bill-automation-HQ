@@ -5,6 +5,8 @@ const requiredEnvVars = [
   'GOOGLE_SHEET_ID',
   'TWILIO_ACCOUNT_SID',
   'TWILIO_AUTH_TOKEN',
+  'TWILIO_PHONE_NUMBER',
+  'BASE_URL',
   'MANAGER_WHATSAPP'
 ];
 
@@ -18,6 +20,7 @@ requiredEnvVars.forEach(varName => {
 module.exports = {
   port: process.env.PORT || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
+  baseUrl: process.env.BASE_URL,
 
   database: {
     url: process.env.DATABASE_URL
