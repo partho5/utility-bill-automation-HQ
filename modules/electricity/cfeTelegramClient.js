@@ -5,6 +5,7 @@ const config = require("../../config/telegram");
 const logger = require('../../utils/logger');
 const fs = require('fs');
 const pdf = require('pdf-parse');
+const {getBillDataFromOpenAI} = require("./openAi");
 
 let clientInstance = null;
 let isProcessing = false;
@@ -53,13 +54,15 @@ function parseSpanishDate(dateStr) {
 }
 
 /**
- * Production-ready CFE bill extractor
- * Extracts essential billing information with high precision
+ * Production-Ready CFE Invoice Extractor
+ * Supports PDBT (Residential) and GDMTO (Commercial) formats
+ * Features: Comprehensive data extraction, robust regex, LLM fallback
  */
 async function extractCFEInvoiceFromPath(pdfPath) {
     const buffer = fs.readFileSync(pdfPath);
     const { text: rawText } = await pdf(buffer);
 
+    // Normalize text: remove non-breaking spaces and collapse whitespace
     const normalize = (t) =>
         t
             .replace(/\u00A0/g, ' ')
@@ -68,76 +71,116 @@ async function extractCFEInvoiceFromPath(pdfPath) {
 
     const text = normalize(rawText);
 
-    // Extract service number
+    // --- PHASE 1: REGEX EXTRACTION (Fast & Free) ---
+
+    // Service and Account Information
     const serviceNumberMatch = text.match(/NO\.\s*DE\s*SERVICIO\s*:\s*(\d{12})/i);
     const serviceNumber = serviceNumberMatch ? serviceNumberMatch[1] : null;
 
-    // Extract meter number - must appear before "PERIODO FACTURADO"
-    const meterNumberMatch = text.match(/NO\.\s*MEDIDOR\s*:\s*([A-Z0-9]+)(?=\s+PERIODO)/i);
+    // Meter number - must appear before "PERIODO FACTURADO" to avoid false matches
+    const meterNumberMatch = text.match(/(?:NO\.\s*)?MEDIDOR\s*:\s*([A-Z0-9]+)(?=\s+PERIODO)/i);
     const meterNumber = meterNumberMatch ? meterNumberMatch[1] : null;
 
-    // Extract account number
     const accountNumberMatch = text.match(/CUENTA\s*:\s*([A-Z0-9]+)/i);
     const accountNumber = accountNumberMatch ? accountNumberMatch[1] : null;
 
-    // Extract due date (raw format)
-    const dueDateMatch = text.match(/FECHA\s*L[ÍI]MITE\s*DE\s*PAGO\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
+    // Critical Dates
+    // Handles variations: "FECHA LÍMITE DE PAGO" or just "LÍMITE DE PAGO"
+    const dueDateMatch = text.match(/(?:FECHA\s+)?L[ÍI]MITE\s+DE\s+PAGO\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
     const dueDateRaw = dueDateMatch ? dueDateMatch[1] : null;
-    const dueDate = parseSpanishDate(dueDateRaw);
+    let dueDate = parseSpanishDate(dueDateRaw);
 
-    // Extract disconnect date
-    const disconnectDateMatch = text.match(/CORTE\s*A\s*PARTIR\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
+    const disconnectDateMatch = text.match(/CORTE\s+A\s+PARTIR\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
     const disconnectDateRaw = disconnectDateMatch ? disconnectDateMatch[1] : null;
     const disconnectDate = parseSpanishDate(disconnectDateRaw);
 
-    // Extract billing period
-    const periodMatch = text.match(/PERIODO\s*FACTURADO\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})\s*-\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
+    // Billing Period
+    const periodMatch = text.match(/PERIODO\s+FACTURADO\s*:\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})\s*-\s*(\d{1,2}\s+[A-Z]{3}\s+\d{2})/i);
     const periodStart = periodMatch ? parseSpanishDate(periodMatch[1]) : null;
     const periodEnd = periodMatch ? parseSpanishDate(periodMatch[2]) : null;
 
-    // Extract current period total (main amount to pay)
-    const totalMatch = text.match(/TOTAL\s*A\s*PAGAR\s*:\s*\$\s*([\d,]+)/i);
-    const totalAmountMXN = totalMatch ? totalMatch[1] : null;
+    // Financial Information
+    // Handles bunched text: "TOTAL A PAGAR:$5,445" or "TOTAL A PAGAR: $2,711"
+    const totalMatch = text.match(/TOTAL\s+A\s+PAGAR\s*:\s*\$?\s*([\d,]+(?:\.\d{2})?)/i);
+    let totalAmountMXN = totalMatch ? totalMatch[1] : null;
 
-    // Extract previous balance
-    const previousBalanceMatch = text.match(/Adeudo\s*Anterior\s+([\d,]+\.\d{2})/i);
+    const previousBalanceMatch = text.match(/Adeudo\s+Anterior\s+([\d,]+\.\d{2})/i);
     const previousBalance = previousBalanceMatch ? previousBalanceMatch[1] : null;
 
-    // Extract previous payment
-    const previousPaymentMatch = text.match(/Su\s*Pago\s+-\s*([\d,]+\.\d{2})/i);
+    const previousPaymentMatch = text.match(/Su\s+Pago\s+-\s*([\d,]+\.\d{2})/i);
     const previousPayment = previousPaymentMatch ? previousPaymentMatch[1] : null;
 
-    // Extract final total (includes previous balance)
     const finalTotalMatch = text.match(/Total\s+([\d,]+\.\d{2})/i);
     const finalTotal = finalTotalMatch ? finalTotalMatch[1] : null;
 
-    // Extract consumption in kWh
+    // Consumption Data
     const consumptionMatch = text.match(/kWh\s+[A-Z0-9]+\s+[\d,]+\s+[\d,]+\s+(\d+)\s+\d+/);
     const consumptionKWh = consumptionMatch ? parseInt(consumptionMatch[1]) : null;
 
-    // Extract subtotal (before IVA)
+    // Tax Information
     const subtotalMatch = text.match(/Subtotal\s+([\d,]+\.\d{2})/i);
     const subtotal = subtotalMatch ? subtotalMatch[1] : null;
 
-    // Extract IVA (16%)
     const ivaMatch = text.match(/IVA\s+16%\s+([\d,]+\.\d{2})/i);
     const iva = ivaMatch ? ivaMatch[1] : null;
 
-    // Determine payment status
-    const isPaid = finalTotal === '0.00' || (previousBalance && !totalAmountMXN);
+    // --- PHASE 2: LLM FALLBACK (Only if mandatory fields missing) ---
+    let mandatoryFieldsMissing = !totalAmountMXN || !dueDate;
+    // for debugging
+    //mandatoryFieldsMissing = true;
 
+    if (mandatoryFieldsMissing) {
+        logger.info('Incomplete data via Regex. Invoking LLM Fallback...');
+
+        try {
+            const llmData = await getBillDataFromOpenAI(text);
+
+            // Only override if LLM provides valid data
+            if (!totalAmountMXN && llmData.totalAmountMXN) {
+                totalAmountMXN = llmData.totalAmountMXN;
+            }
+            if (!dueDate && llmData.dueDate) {
+                dueDate = llmData.dueDate;
+            }
+        } catch (error) {
+            logger.error('LLM Fallback failed:', error);
+            // Continue with partial data - will be flagged by success: false
+        }
+    }
+
+    // --- PHASE 3: DERIVED DATA & VALIDATION ---
+
+    // Determine balance owed (prioritize finalTotal, fallback to totalAmountMXN)
+    const balanceOwed = finalTotal || totalAmountMXN;
+
+    // Payment status
+    const isPaid =
+        balanceOwed === '0.00' ||
+        balanceOwed === '0' ||
+        (previousBalance && !totalAmountMXN);
+
+    // Extraction method
+    const extractionMethod = mandatoryFieldsMissing
+        ? (totalAmountMXN && dueDate ? 'LLM_PARSE' : 'PARTIAL_EXTRACTION')
+        : 'REGEX';
+
+    // Success flag - requires both mandatory fields
+    const success = !!(totalAmountMXN && dueDate);
+
+    // --- PHASE 4: STRUCTURED OUTPUT ---
     return {
-        // Required non-negotiable fields
+        // ===== MANDATORY FIELDS (Non-negotiable for production) =====
+        success,
         dueDate,
-        balanceOwed: finalTotal || totalAmountMXN,
+        balanceOwed,
+        totalAmountMXN,
 
-        // Essential billing info
+        // ===== ESSENTIAL BILLING INFO =====
         serviceNumber,
         meterNumber,
         accountNumber,
-        totalAmountMXN,
 
-        // Additional important data
+        // ===== ADDITIONAL IMPORTANT DATA =====
         disconnectDate,
         billingPeriod: {
             start: periodStart,
@@ -150,11 +193,14 @@ async function extractCFEInvoiceFromPath(pdfPath) {
         consumptionKWh,
         isPaid,
 
-        // Metadata
+        // ===== METADATA =====
         extractedAt: new Date().toISOString(),
-        currency: 'MXN'
+        currency: 'MXN',
+        method: extractionMethod
     };
 }
+
+
 
 /**
  * Main extraction function - returns complete bill data as JSON
@@ -164,13 +210,13 @@ async function extractBill(serviceNumber, meterNumber) {
         let pdfPath;
 
         // Uncomment when ready to use live Telegram extraction
-        // pdfPath = await getPdfFromTelegram(serviceNumber, meterNumber);
+        //pdfPath = await getPdfFromTelegram(serviceNumber, meterNumber);
 
         // For testing with local file
-        pdfPath = 'downloads/376070500400_PR199H_1768459314035.pdf';
+        pdfPath = 'downloads/376830201611_B122D7_1769866165304.pdf';
 
         const billData = await extractCFEInvoiceFromPath(pdfPath);
-        //logger.info('Bill extraction successful', { billData });
+        logger.info('Bill extraction successful', { billData });
 
         return {
             success: true,
@@ -224,6 +270,10 @@ async function getPdfFromTelegram(serviceNumber, meterNumber) {
         throw new Error("CLIENT_BUSY: Another bill extraction is in progress");
     }
 
+    // remove spaces in case there's any
+    serviceNumber = serviceNumber.toString().replace(/\s/g, '');
+    meterNumber = meterNumber.toString().replace(/\s/g, '');
+
     isProcessing = true;
     const client = await getClient();
     const downloadPath = config.downloadDir;
@@ -235,14 +285,14 @@ async function getPdfFromTelegram(serviceNumber, meterNumber) {
     try {
         /**
          * CFE Bot Interaction Flow:
-         * 1. "Hola" - Wake up bot
+         * 1. "/start" - Wake up bot
          * 2. "2" - Select "Consultar saldo y recibo"
          * 3. "2" - Select "Recibo" (PDF bill)
          * 4. serviceNumber - Provide account ID
          * 5. meterNumber - Provide meter validation
          * 6. "2" - Answer "No" to close conversation cleanly
          */
-        const steps = ["Hola", "2", "2", serviceNumber, meterNumber, "2"];
+        const steps = ["/start", "2", "2", serviceNumber, meterNumber, "2"];
 
         logger.info('Starting CFE bot interaction', { serviceNumber });
 

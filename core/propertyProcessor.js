@@ -19,7 +19,7 @@ async function checkBill(property) {
 
   switch (serviceType.toLowerCase()) {
     case serviceTypes.GAS:
-      console.log(`GAS bull check for >> Service number: ${serviceNumber}`);
+      console.log(`GAS bill check for >> Service number: ${serviceNumber}`);
       return await gasCaller.NaturgyIVRCaller(serviceNumber);
 
     case serviceTypes.ELECTRICITY:

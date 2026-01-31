@@ -147,6 +147,7 @@ async function processProperty2(sheetRowId, actionType) {
 async function handleBillCheck(property) {
   try {
     const billData = await propertyProcessor.checkBill(property);
+    //console.log('billData', JSON.stringify(billData));
 
     await billWriter.updateBillData(property.sheetRowId, {
       balance: billData.data.balanceOwed,
@@ -157,7 +158,9 @@ async function handleBillCheck(property) {
 
     logger.info('Bill check completed', {
       propertyName: property.propertyName,
-      balance: billData.data.balanceOwed
+      balance: billData.data.balanceOwed,
+      dueDate: billData.data.dueDate,
+      billData: billData
     });
   } catch (error) {
     // Update lastUpdated even on failure to prevent retry spam; mark as Failed so manager can intervene

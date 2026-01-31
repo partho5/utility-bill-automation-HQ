@@ -41,10 +41,10 @@ async function getAllProperties() {
  */
 async function getPropertyByRowId(rowId) {
   const properties = await getAllProperties();
-  logger.info('getPropertyByRowId() all properties', {properties});
-  logger.info('getPropertyByRowId() looking for', { rowId: String(rowId) });
+  // logger.info('getPropertyByRowId() all properties', {properties});
+  // logger.info('getPropertyByRowId() looking for', { rowId: String(rowId) });
   const found = properties.find(p => p.sheetRowId === String(rowId));
-  logger.info('getPropertyByRowId() found', JSON.stringify(found));
+  //logger.info('getPropertyByRowId() found', JSON.stringify(found));
   return found;
 }
 
